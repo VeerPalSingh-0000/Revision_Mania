@@ -1,520 +1,290 @@
-import React, { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { DIFFICULTY_OPTIONS, PLATFORM_OPTIONS, COMMON_TAGS } from "./constants";
+// src/Revision/ProblemForm.jsx
+import React, { useState, useEffect, useMemo } from "react";
+import { Sparkles, AlertCircle } from "lucide-react";
+import { Dialog } from "../ui/Dialog";
+import { Button } from "../ui/Button";
+import { Field, Input, Textarea } from "../ui/Input";
+import { Select } from "../ui/Select";
+import { TagInput } from "../ui/TagInput";
+import { PLATFORM_OPTIONS } from "./constants";
 import { autoDetectProblemDetails } from "../ai/extractProblems";
 
-// --- SVG Icons ---
-const FiPlus = () => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <line x1="12" y1="5" x2="12" y2="19"></line>
-    <line x1="5" y1="12" x2="19" y2="12"></line>
-  </svg>
-);
-const FiLoader = () => (
-  <svg
-    className="animate-spin"
-    xmlns="http://www.w3.org/2000/svg"
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <line x1="12" y1="2" x2="12" y2="6"></line>
-    <line x1="12" y1="18" x2="12" y2="22"></line>
-    <line x1="4.93" y1="4.93" x2="7.76" y2="7.76"></line>
-    <line x1="16.24" y1="16.24" x2="19.07" y2="19.07"></line>
-    <line x1="2" y1="12" x2="6" y2="12"></line>
-    <line x1="18" y1="12" x2="22" y2="12"></line>
-    <line x1="4.93" y1="19.07" x2="7.76" y2="16.24"></line>
-    <line x1="16.24" y1="7.76" x2="19.07" y2="4.93"></line>
-  </svg>
-);
-const FiX = () => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <line x1="18" y1="6" x2="6" y2="18"></line>
-    <line x1="6" y1="6" x2="18" y2="18"></line>
-  </svg>
-);
-const FiChevronDown = () => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <polyline points="6 9 12 15 18 9"></polyline>
-  </svg>
-);
+function detectPlatformFromUrl(value) {
+  const lower = (value || "").toLowerCase();
+  if (lower.includes("leetcode")) return "LeetCode";
+  if (lower.includes("geeksforgeeks") || lower.includes("gfg")) return "GeeksforGeeks";
+  if (lower.includes("codeforces")) return "CodeForces";
+  if (lower.includes("hackerrank")) return "HackerRank";
+  if (lower.includes("codechef")) return "CodeChef";
+  if (lower.includes("atcoder")) return "AtCoder";
+  if (lower.includes("interviewbit")) return "InterviewBit";
+  if (lower.includes("pramp")) return "Pramp";
+  return "";
+}
 
-// --- Sub Components ---
-const CustomSelect = ({ options, value, onChange, placeholder, className }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`w-full flex items-center justify-between rounded-lg border border-slate-700 bg-slate-900/50 p-3 text-left text-slate-200 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 ${className}`}
-      >
-        <span className={value ? "text-slate-200" : "text-slate-500"}>
-          {value
-            ? options.find((o) => o.value === value)?.label || value
-            : placeholder}
-        </span>
-        <FiChevronDown
-          className={`transition-transform ${isOpen ? "rotate-180" : ""}`}
-        />
-      </button>
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="absolute z-20 w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl max-h-48 overflow-y-auto"
-          >
-            {options.map((option) => (
-              <button
-                key={option.key || option}
-                type="button"
-                onClick={() => {
-                  onChange(option.value || option);
-                  setIsOpen(false);
-                }}
-                className="w-full px-3 py-2 text-left text-slate-200 hover:bg-slate-700/50 first:rounded-t-lg last:rounded-b-lg"
-              >
-                {option.label || option}
-              </button>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-};
+export default function ProblemForm({ isOpen, onClose, onAddProblem, existingProblems = [], onOpenExisting }) {
+  const [problem, setProblem] = useState("");
+  const [difficulty, setDifficulty] = useState("");
+  const [platform, setPlatform] = useState("");
+  const [tags, setTags] = useState([]);
+  const [notes, setNotes] = useState("");
+  const [dateStr, setDateStr] = useState(() => new Date().toISOString().slice(0, 10));
+  const [keepOpen, setKeepOpen] = useState(false);
 
-const TagInput = ({ tags, onChange }) => {
-  const [inputValue, setInputValue] = useState("");
-  const [suggestions, setSuggestions] = useState([]);
-  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
-
-  const handleInputChange = (e) => {
-    const value = e.target.value;
-    setInputValue(value);
-    if (value.trim()) {
-      const filtered = COMMON_TAGS.filter(
-        (tag) =>
-          tag.toLowerCase().includes(value.toLowerCase()) &&
-          !tags.includes(tag),
-      );
-      setSuggestions(filtered.slice(0, 5));
-      setActiveSuggestionIndex(-1);
-    } else {
-      setSuggestions([]);
-      setActiveSuggestionIndex(-1);
-    }
-  };
-
-  const addTag = (tag) => {
-    if (tag && !tags.includes(tag)) {
-      onChange([...tags, tag]);
-      setInputValue("");
-      setSuggestions([]);
-      setActiveSuggestionIndex(-1);
-    }
-  };
-
-  const removeTag = (tagToRemove) => {
-    onChange(tags.filter((tag) => tag !== tagToRemove));
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === "ArrowDown") {
-      if (suggestions.length > 0) {
-        e.preventDefault();
-        setActiveSuggestionIndex((prev) => (prev + 1) % suggestions.length);
-      }
-    } else if (e.key === "ArrowUp") {
-      if (suggestions.length > 0) {
-        e.preventDefault();
-        setActiveSuggestionIndex((prev) => (prev - 1 + suggestions.length) % suggestions.length);
-      }
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      setSuggestions([]);
-      setActiveSuggestionIndex(-1);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (activeSuggestionIndex >= 0 && activeSuggestionIndex < suggestions.length) {
-        addTag(suggestions[activeSuggestionIndex]);
-      } else if (inputValue.trim()) {
-        addTag(inputValue.trim());
-      }
-    } else if (e.key === "Backspace" && !inputValue && tags.length > 0) {
-      removeTag(tags[tags.length - 1]);
-    }
-  };
-
-  return (
-    <div className="space-y-2">
-      {tags.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {tags.map((tag, index) => (
-            <span
-              key={index}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs bg-slate-700/50 text-slate-300 border border-slate-600/50"
-            >
-              {tag}{" "}
-              <button
-                type="button"
-                onClick={() => removeTag(tag)}
-                className="hover:text-red-400 transition-colors"
-              >
-                <FiX />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-      <div className="relative">
-        <input
-          type="text"
-          value={inputValue}
-          onChange={handleInputChange}
-          onKeyDown={handleKeyDown}
-          placeholder="Add tags (press Enter)..."
-          className="w-full rounded-lg border border-slate-700 bg-slate-900/50 p-3 text-slate-200 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500"
-        />
-        <AnimatePresence>
-          {suggestions.length > 0 && (
-            <motion.div
-              initial={{ opacity: 0, y: -5 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -5 }}
-              className="absolute z-20 w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl overflow-hidden"
-            >
-              {suggestions.map((suggestion, index) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onClick={() => addTag(suggestion)}
-                  onMouseEnter={() => setActiveSuggestionIndex(index)}
-                  className={`w-full px-3 py-2 text-left transition-colors text-slate-200 ${
-                    activeSuggestionIndex === index
-                      ? "bg-slate-700 text-cyan-400 font-semibold"
-                      : "hover:bg-slate-700/50"
-                  }`}
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-    </div>
-  );
-};
-
-// --- Main Component ---
-export default function ProblemForm({ isOpen, onClose, onAddProblem }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isAutoDetecting, setIsAutoDetecting] = useState(false);
   const [error, setError] = useState("");
+  const [aiFilled, setAiFilled] = useState(false);
 
-  const [formData, setFormData] = useState({
-    problem: "",
-    difficulty: "",
-    platform: "",
-    tags: [],
-    notes: "",
-  });
+  useEffect(() => {
+    if (isOpen) {
+      setError("");
+      setAiFilled(false);
+      setDateStr(new Date().toISOString().slice(0, 10));
+    }
+  }, [isOpen]);
 
-  const handleMagicAutoFill = async () => {
-    if (!formData.problem.trim()) {
-      setError("Please enter a problem name first to auto-fill details");
+  const existingMatch = useMemo(() => {
+    const canon = problem.trim().toLowerCase();
+    if (!canon) return null;
+    return existingProblems.find((p) => (p.problemCanonical || p.problem || "").toLowerCase() === canon) || null;
+  }, [problem, existingProblems]);
+
+  const handleProblemChange = (val) => {
+    setProblem(val);
+    if (error) setError("");
+    if (val.startsWith("http") && !platform) {
+      const detected = detectPlatformFromUrl(val);
+      if (detected) setPlatform(detected);
+    }
+  };
+
+  const handleAutoFill = async () => {
+    if (!problem.trim()) {
+      setError("Enter a problem name or URL first.");
       return;
     }
     setIsAutoDetecting(true);
     setError("");
     try {
-      const details = await autoDetectProblemDetails(
-        formData.problem,
-        formData.platform
-      );
-      setFormData((prev) => ({
-        ...prev,
-        problem: details.problem || prev.problem,
-        difficulty: details.difficulty || prev.difficulty,
-        platform: details.platform || prev.platform,
-        tags:
-          details.tags?.length > 0
-            ? Array.from(new Set([...prev.tags, ...details.tags]))
-            : prev.tags,
-        notes: details.notes || prev.notes,
-      }));
+      const details = await autoDetectProblemDetails(problem.trim(), platform);
+      if (details.problem) setProblem(details.problem);
+      if (details.difficulty) setDifficulty(details.difficulty);
+      if (details.platform) setPlatform(details.platform);
+      if (details.tags?.length) {
+        setTags((prev) => Array.from(new Set([...prev, ...details.tags])));
+      }
+      if (details.notes) setNotes(details.notes);
+      setAiFilled(true);
     } catch (err) {
-      setError(err.message || "Failed to auto-detect details with AI");
+      setError(err.message || "Couldn't look up details with AI.");
     } finally {
       setIsAutoDetecting(false);
     }
   };
 
+  const resetForm = () => {
+    setProblem("");
+    setDifficulty("");
+    setPlatform("");
+    setTags([]);
+    setNotes("");
+    setDateStr(new Date().toISOString().slice(0, 10));
+    setError("");
+    setAiFilled(false);
+  };
+
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!formData.problem.trim()) {
-      setError("Problem description is required");
+    e?.preventDefault();
+    if (!problem.trim()) {
+      setError("Problem name or URL is required.");
       return;
     }
-
-    setError("");
     setIsLoading(true);
-
+    setError("");
     try {
-      const problemData = {
-        problem: formData.problem.trim(),
-        difficulty: formData.difficulty || null,
-        platform: formData.platform || null,
-        tags: formData.tags.length > 0 ? formData.tags : [],
-        notes: formData.notes.trim(),
-      };
-
-      const result = await onAddProblem(problemData);
-
+      const parsedDate = dateStr ? new Date(`${dateStr}T12:00:00`) : new Date();
+      const result = await onAddProblem({
+        problem: problem.trim(),
+        difficulty: difficulty || null,
+        platform: platform || null,
+        tags,
+        notes: notes.trim(),
+        createdAt: Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
+      });
       if (result?.success) {
-        setFormData({
-          problem: "",
-          difficulty: "",
-          platform: "",
-          tags: [],
-          notes: "",
-        });
-        onClose();
-      } else if (result?.error) {
-        setError(result.error);
+        resetForm();
+        if (!keepOpen) onClose();
+      } else {
+        setError(result?.error || "Couldn't save this problem.");
       }
     } catch {
-      setError("Failed to add problem. Please try again.");
+      setError("Couldn't save this problem. Please try again.");
     } finally {
       setIsLoading(false);
     }
   };
 
-  const updateFormData = (field, value) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
-    if (error) setError("");
-  };
-
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          {/* Modal Overlay backdrop click */}
-          <div className="fixed inset-0" onClick={onClose} />
-
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10 }}
-            className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-2xl relative flex flex-col max-h-[90vh] overflow-y-auto custom-scrollbar z-10"
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-bold text-slate-200">
-                Add Problem
-              </h3>
-              <button
-                onClick={onClose}
-                className="w-7 h-7 rounded-full hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
-                title="Close"
-              >
-                <FiX size={16} />
-              </button>
-            </div>
-
-            {/* Error Message */}
-            <AnimatePresence>
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  className="mb-3 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2"
-                >
-                  <span>⚠️</span> {error}
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <form onSubmit={handleSubmit} className="space-y-3">
-              {/* Problem Input */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label
-                    htmlFor="problem"
-                    className="block text-xs font-semibold text-slate-400"
-                  >
-                    Problem Description / URL
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleMagicAutoFill}
-                    disabled={isAutoDetecting || !formData.problem.trim()}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-400 hover:text-cyan-300 disabled:opacity-40 transition-colors cursor-pointer"
-                    title="Let AI automatically detect difficulty, platform, topic tags, and approach!"
-                  >
-                    {isAutoDetecting ? (
-                      <span className="flex items-center gap-1">
-                        <svg
-                          className="animate-spin h-3 w-3 text-cyan-400"
-                          xmlns="http://www.w3.org/2000/svg"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                        >
-                          <circle
-                            className="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            strokeWidth="4"
-                          ></circle>
-                          <path
-                            className="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                          ></path>
-                        </svg>
-                        Detecting...
-                      </span>
-                    ) : (
-                      <>✨ Auto-Fill with AI</>
-                    )}
-                  </button>
-                </div>
-                <input
-                  id="problem"
-                  type="text"
-                  value={formData.problem}
-                  onChange={(e) => updateFormData("problem", e.target.value)}
-                  placeholder="e.g. Reverse Linked List or https://leetcode.com/..."
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-cyan-500/50 focus:outline-none focus:ring-1 focus:ring-cyan-500/30"
-                  required
-                  disabled={isLoading}
-                  autoFocus
-                />
-              </div>
-
-              {/* Advanced Fields Row */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-400 mb-1.5">
-                    Difficulty
-                  </label>
-                  <CustomSelect
-                    options={DIFFICULTY_OPTIONS}
-                    value={formData.difficulty}
-                    onChange={(value) => updateFormData("difficulty", value)}
-                    placeholder="Select difficulty..."
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-400 mb-1.5">
-                    Platform
-                  </label>
-                  <CustomSelect
-                    options={PLATFORM_OPTIONS}
-                    value={formData.platform}
-                    onChange={(value) => updateFormData("platform", value)}
-                    placeholder="Select platform..."
-                  />
-                </div>
-              </div>
-
-              {/* Tags Input */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-400 mb-1.5">
-                  Tags{" "}
-                  <span className="text-[10px] text-slate-500">
-                    ({formData.tags.length})
-                  </span>
-                </label>
-                <TagInput
-                  tags={formData.tags}
-                  onChange={(tags) => updateFormData("tags", tags)}
-                />
-              </div>
-
-              {/* Notes / Approach */}
-              <div>
-                <label
-                  htmlFor="notes"
-                  className="block text-xs font-semibold text-slate-400 mb-1.5"
-                >
-                  Notes / Approach <span className="text-[10px] text-slate-500 font-normal">(optional)</span>
-                </label>
-                <textarea
-                  id="notes"
-                  value={formData.notes}
-                  onChange={(e) => updateFormData("notes", e.target.value)}
-                  placeholder="Key insight, approach used, or things to remember..."
-                  rows={2}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2 text-xs text-slate-200 placeholder:text-slate-600 focus:border-cyan-500/50 focus:outline-none focus:ring-1 focus:ring-cyan-500/30 resize-none"
-                  disabled={isLoading}
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex justify-end items-center gap-2 pt-2 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
-                  disabled={isLoading}
-                >
-                  Cancel
-                </button>
-                <motion.button
-                  whileTap={{ scale: 0.98 }}
-                  className="flex items-center gap-1 px-4 py-1.5 rounded-md bg-cyan-500 font-semibold text-xs text-white shadow shadow-cyan-500/20 transition-all hover:bg-cyan-600 disabled:cursor-not-allowed disabled:bg-cyan-700/60 cursor-pointer"
-                  type="submit"
-                  disabled={isLoading}
-                >
-                  {isLoading ? <FiLoader /> : "Add Problem"}
-                </motion.button>
-              </div>
-            </form>
-          </motion.div>
+    <Dialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Add a problem"
+      size="md"
+      footer={
+        <div className="flex items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-[12px] text-text-3 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={keepOpen}
+              onChange={(e) => setKeepOpen(e.target.checked)}
+              className="rounded border-line accent-[var(--accent-strong)]"
+            />
+            Add another
+          </label>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose} disabled={isLoading}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              isLoading={isLoading}
+              onClick={handleSubmit}
+              kbd="⌘↵"
+            >
+              {existingMatch ? "Add as revision" : "Add problem"}
+            </Button>
+          </div>
         </div>
-      )}
-    </AnimatePresence>
+      }
+    >
+      <form
+        onSubmit={handleSubmit}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            handleSubmit(e);
+          }
+        }}
+        className="space-y-4"
+      >
+        <Field
+          label="Problem name or URL"
+          htmlFor="add-problem-input"
+          error={error || undefined}
+          rightSlot={
+            <button
+              type="button"
+              onClick={handleAutoFill}
+              disabled={isAutoDetecting || !problem.trim()}
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline disabled:opacity-40 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {isAutoDetecting ? "Looking it up…" : "Fill with AI"}
+            </button>
+          }
+        >
+          <Input
+            id="add-problem-input"
+            autoFocus
+            placeholder="e.g. Reverse Linked List or paste a link"
+            value={problem}
+            onChange={(e) => handleProblemChange(e.target.value)}
+            disabled={isLoading}
+          />
+        </Field>
+
+        {existingMatch && (
+          <div className="flex items-start justify-between gap-3 rounded-[10px] border border-warning-line bg-warning-soft px-3 py-2.5 text-[12px] text-warning">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>You already have this one. Adding will count as a new revision.</span>
+            </div>
+            {onOpenExisting && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenExisting(existingMatch);
+                }}
+                className="font-semibold underline whitespace-nowrap cursor-pointer"
+              >
+                Open
+              </button>
+            )}
+          </div>
+        )}
+
+        {aiFilled && (
+          <p className="inline-flex items-center gap-1.5 text-[12px] text-success">
+            <Sparkles className="h-3.5 w-3.5" /> Details filled by AI — review and adjust if needed.
+          </p>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <Field label="Difficulty">
+            <div className="grid grid-cols-3 gap-1.5 rounded-[10px] border border-line bg-surface-2 p-1">
+              {[
+                { key: "easy", label: "Easy", dot: "bg-success" },
+                { key: "medium", label: "Medium", dot: "bg-warning" },
+                { key: "hard", label: "Hard", dot: "bg-danger" },
+              ].map((d) => {
+                const active = difficulty === d.key;
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    onClick={() => setDifficulty(active ? "" : d.key)}
+                    className={[
+                      "flex h-8 items-center justify-center gap-1.5 rounded-[7px] text-[12px] font-medium transition-all cursor-pointer",
+                      active
+                        ? "bg-surface-1 text-text-1 shadow-[var(--shadow-1)] border border-line"
+                        : "text-text-3 hover:text-text-1",
+                    ].join(" ")}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${d.dot}`} />
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+
+          <Field label="Platform">
+            <Select
+              ariaLabel="Platform"
+              placeholder="Select platform…"
+              value={platform}
+              onChange={setPlatform}
+              options={PLATFORM_OPTIONS}
+            />
+          </Field>
+        </div>
+
+        <Field label={`Topics (${tags.length})`}>
+          <TagInput tags={tags} onChange={setTags} />
+        </Field>
+
+        <Field label="Date solved" htmlFor="add-problem-date">
+          <Input
+            id="add-problem-date"
+            type="date"
+            value={dateStr}
+            onChange={(e) => setDateStr(e.target.value)}
+            max={new Date().toISOString().slice(0, 10)}
+          />
+        </Field>
+
+        <Field label="Notes / approach (optional)" htmlFor="add-problem-notes">
+          <Textarea
+            id="add-problem-notes"
+            rows={3}
+            placeholder="Key insight, time/space complexity, edge cases…"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </Field>
+      </form>
+    </Dialog>
   );
 }

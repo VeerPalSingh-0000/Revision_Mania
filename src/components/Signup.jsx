@@ -1,103 +1,212 @@
+// src/components/Signup.jsx
 import React, { useState, useMemo } from "react";
-import { motion } from "framer-motion";
+import { Mail, Lock, User, Eye, EyeOff, Check } from "lucide-react";
 import { signUp, signInWithGoogle } from "./Auth.jsx";
-import { useToast } from "./Toast.jsx";
+import { useToast } from "../ui/Toast.jsx";
+import { Button } from "../ui/Button.jsx";
+import { Field, Input } from "../ui/Input.jsx";
+import { AuthLayout, GoogleIcon } from "./AuthLayout.jsx";
 
-// --- Inline SVG Icons ---
-const FcGoogle = () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M22.56 12.25C22.56 11.45 22.49 10.68 22.36 9.92H12V14.45H18.02C17.73 15.99 16.96 17.34 15.81 18.22V21.09H19.83C21.66 19.43 22.56 16.97 22.56 12.25Z" fill="#4285F4"/><path d="M12 23C14.97 23 17.45 22.04 19.28 20.39L15.81 18.22C14.75 18.93 13.45 19.33 12 19.33C9.12 19.33 6.66 17.44 5.79 14.9H1.77V17.78C3.6 21.14 7.48 23 12 23Z" fill="#34A853"/><path d="M5.79 14.9C5.54 14.17 5.4 13.38 5.4 12.5C5.4 11.62 5.54 10.83 5.79 10.1H1.77C0.94 11.64 0.5 13.45 0.5 15.3C0.5 17.15 0.94 18.96 1.77 20.5L5.79 17.72V14.9Z" fill="#FBBC05"/><path d="M12 5.67C13.55 5.67 14.9 6.18 15.99 7.2L19.36 3.82C17.45 1.93 14.97 1 12 1C7.48 1 3.6 3.86 1.77 7.22L5.79 10.1C6.66 7.56 9.12 5.67 12 5.67Z" fill="#EA4335"/></svg>;
-const FiMail = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>;
-const FiLock = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>;
-const FiUser = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>;
-const FiLoader = () => <svg className="animate-spin" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="2" x2="12" y2="6"></line><line x1="12" y1="18" x2="12" y2="22"></line><line x1="4.93" y1="4.93" x2="7.76" y2="7.76"></line><line x1="16.24" y1="16.24" x2="19.07" y2="19.07"></line><line x1="2" y1="12" x2="6" y2="12"></line><line x1="18" y1="12" x2="22" y2="12"></line><line x1="4.93" y1="19.07" x2="7.76" y2="16.24"></line><line x1="16.24" y1="7.76" x2="19.07" y2="4.93"></line></svg>;
+function computeStrength(password) {
+  const checks = {
+    length: password.length >= 8,
+    upper: /[A-Z]/.test(password),
+    number: /\d/.test(password),
+    symbol: /[!@#$%^&*(),.?":{}|<>]/.test(password),
+  };
+  const classes = [checks.upper, checks.number, checks.symbol].filter(Boolean).length;
+  let score = 0;
+  if (password.length >= 10 && classes >= 3) score = 4;
+  else if (password.length >= 8 && classes >= 2) score = 3;
+  else if (password.length >= 6) score = 2;
+  else if (password.length > 0) score = 1;
+  return { score, checks };
+}
 
-// --- Reusable UI Components ---
-const FormInput = ({ id, type, placeholder, icon: Icon, value, onChange }) => (
-  <div className="relative flex flex-col">
-    <label htmlFor={id} className="sr-only">{placeholder}</label>
-    <div className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-500"><Icon /></div>
-    <input id={id} type={type} placeholder={placeholder} value={value} onChange={onChange} required className="w-full rounded-lg border border-slate-700 bg-slate-800/50 py-3.5 pl-12 pr-4 text-slate-200 ring-2 ring-transparent transition-all placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500" />
-  </div>
-);
-const ActionButton = ({ isLoading, children, type = "submit" }) => (
-  <button type={type} disabled={isLoading} className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-500 px-8 py-3.5 font-semibold text-white shadow-lg shadow-cyan-500/20 transition-all hover:bg-cyan-600 hover:shadow-xl hover:shadow-cyan-500/30 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-cyan-700/60">{isLoading ? <FiLoader /> : children}</button>
-);
-const SocialButton = ({ children, onClick, disabled }) => (
-  <button type="button" onClick={onClick} disabled={disabled} className="flex w-full items-center justify-center gap-3 rounded-lg border border-slate-700 bg-slate-800/50 py-3.5 font-medium text-slate-300 transition-colors hover:bg-slate-800 disabled:opacity-60"><FcGoogle />{children}</button>
-);
-const PasswordStrengthMeter = ({ strength }) => {
-    const levels = [{ label: "Weak", color: "bg-red-500", width: "w-1/3" }, { label: "Medium", color: "bg-amber-500", width: "w-2/3" }, { label: "Strong", color: "bg-emerald-500", width: "w-full" }];
-    if (!strength) return null;
-    const current = levels[strength - 1];
-    return (<div className="flex items-center gap-3"><div className="h-2 flex-grow rounded-full bg-slate-700"><motion.div initial={{ width: 0 }} animate={{ width: current.width }} transition={{ duration: 0.3 }} className={`h-full rounded-full ${current.color}`}></motion.div></div><span className="w-16 text-right text-xs font-medium text-slate-400">{current.label}</span></div>);
-};
+const STRENGTH_META = [
+  null,
+  { label: "Weak", color: "bg-danger", text: "text-danger" },
+  { label: "Fair", color: "bg-warning", text: "text-warning" },
+  { label: "Good", color: "bg-success", text: "text-success" },
+  { label: "Strong", color: "bg-success", text: "text-success" },
+];
 
 export default function SignUp({ onSwitchToSignIn, onBackToLanding }) {
-    const [name, setName] = useState("");
-    const [email, setEmail] = useState("");
-    const [password, setPassword] = useState("");
-    const [isLoading, setIsLoading] = useState(false);
-    const { addToast } = useToast();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [fieldError, setFieldError] = useState("");
+  const { addToast } = useToast();
 
-    const passwordStrength = useMemo(() => {
-        if (!password) return 0;
-        if (password.length < 6) return 1;
-        if (password.length >= 6 && (!/[A-Z]/.test(password) || !/\d/.test(password) || !/[!@#$%^&*]/.test(password))) return 2;
-        if (password.length > 8 && /[A-Z]/.test(password) && /\d/.test(password) && /[!@#$%^&*]/.test(password)) return 3;
-        return 2;
-    }, [password]);
+  const { score, checks } = useMemo(() => computeStrength(password), [password]);
+  const meta = STRENGTH_META[score];
 
-    const handleAction = async (action) => {
-        setIsLoading(true);
-        const { error } = await action();
-        if (error) {
-            addToast(error, 'error');
-        }
-        setIsLoading(false);
-    };
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setFieldError("");
+    setIsLoading(true);
+    const { error } = await signUp(email, password, { displayName: name.trim() });
+    if (error) {
+      setFieldError(error);
+      addToast(error, "error");
+    }
+    setIsLoading(false);
+  };
 
-    const handleSubmit = (e) => { e.preventDefault(); handleAction(() => signUp(email, password, { displayName: name })); };
-    const handleGoogleSignUp = () => handleAction(signInWithGoogle);
+  const handleGoogleSignUp = async () => {
+    setFieldError("");
+    setIsLoading(true);
+    const { error } = await signInWithGoogle();
+    if (error) addToast(error, "error");
+    setIsLoading(false);
+  };
 
-    return (
-        <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 p-4 font-sans">
-            <div className="absolute inset-0 z-0 bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:24px_24px]"></div>
-            
-            {/* Back Button */}
-            <button 
-                onClick={onBackToLanding} 
-                className="absolute left-6 top-6 flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-300 transition-colors z-20"
-            >
-                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-                Back to Home
-            </button>
+  return (
+    <AuthLayout onBack={onBackToLanding}>
+      <div className="space-y-6">
+        <header>
+          <h1 className="font-display text-[36px] leading-[1.08] text-text-1">
+            Create your account.
+          </h1>
+          <p className="text-[14px] text-text-3 mt-1.5">
+            Free forever. Takes 20 seconds.
+          </p>
+        </header>
 
-            <motion.div 
-                initial={{ opacity: 0, y: 50 }} 
-                animate={{ opacity: 1, y: 0 }} 
-                transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }} 
-                className="relative z-10 w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-8 md:p-12"
-            >
-                <header className="text-center">
-                    <h1 className="mb-2 text-3xl font-bold tracking-tighter text-slate-100 md:text-4xl">Create an Account</h1>
-                    <p className="text-sm text-slate-400">Join us and start your journey.</p>
-                </header>
-                <div className="mt-8 space-y-6">
-                    <form onSubmit={handleSubmit} className="space-y-6">
-                        <FormInput id="name" type="text" placeholder="Full Name" icon={FiUser} value={name} onChange={(e) => setName(e.target.value)} />
-                        <FormInput id="email" type="email" placeholder="Email" icon={FiMail} value={email} onChange={(e) => setEmail(e.target.value)} />
-                        <FormInput id="password" type="password" placeholder="Password" icon={FiLock} value={password} onChange={(e) => setPassword(e.target.value)} />
-                        <PasswordStrengthMeter strength={passwordStrength} />
-                        <ActionButton isLoading={isLoading}>Create Account</ActionButton>
-                    </form>
-                    <div className="my-4 flex items-center gap-3">
-                        <hr className="w-full border-slate-700" />
-                        <span className="text-xs font-medium text-slate-500">OR</span>
-                        <hr className="w-full border-slate-700" />
-                    </div>
-                    <SocialButton onClick={handleGoogleSignUp} disabled={isLoading}>Sign Up with Google</SocialButton>
-                    <p className="text-center text-sm text-slate-400">Already have an account?{' '}<button onClick={onSwitchToSignIn} className="font-medium text-cyan-400 hover:underline">Sign In</button></p>
-                </div>
-            </motion.div>
+        <Button
+          variant="secondary"
+          size="lg"
+          className="w-full"
+          leftIcon={<GoogleIcon />}
+          onClick={handleGoogleSignUp}
+          disabled={isLoading}
+        >
+          Continue with Google
+        </Button>
+
+        <div className="flex items-center gap-3 text-[12px] text-text-4">
+          <hr className="flex-1 border-line" />
+          <span>or continue with email</span>
+          <hr className="flex-1 border-line" />
         </div>
-    );
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Field label="Full name" htmlFor="signup-name">
+            <Input
+              id="signup-name"
+              type="text"
+              autoComplete="name"
+              placeholder="Your name"
+              leftIcon={<User className="h-4 w-4" />}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field label="Email" htmlFor="signup-email">
+            <Input
+              id="signup-email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              leftIcon={<Mail className="h-4 w-4" />}
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setFieldError("");
+              }}
+              required
+            />
+          </Field>
+
+          <Field label="Password" htmlFor="signup-password" error={fieldError || undefined}>
+            <Input
+              id="signup-password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              placeholder="Create a password"
+              leftIcon={<Lock className="h-4 w-4" />}
+              rightIcon={
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="p-1 text-text-3 hover:text-text-1 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              }
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setFieldError("");
+              }}
+              required
+            />
+          </Field>
+
+          {password.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="flex flex-1 gap-1">
+                  {[1, 2, 3, 4].map((seg) => (
+                    <span
+                      key={seg}
+                      className={`h-1 flex-1 rounded-full transition-colors ${
+                        seg <= score ? meta.color : "bg-surface-3"
+                      }`}
+                    />
+                  ))}
+                </div>
+                {meta && (
+                  <span className={`text-[12px] font-medium ${meta.text}`}>
+                    {meta.label}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1 text-[12px] text-text-3">
+                {[
+                  { ok: checks.length, label: "8+ characters" },
+                  { ok: checks.upper, label: "Uppercase letter" },
+                  { ok: checks.number, label: "Number" },
+                  { ok: checks.symbol, label: "Symbol" },
+                ].map((c) => (
+                  <span
+                    key={c.label}
+                    className={`inline-flex items-center gap-1 ${c.ok ? "text-success" : "text-text-4"}`}
+                  >
+                    <Check className="h-3 w-3" /> {c.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className="w-full"
+            isLoading={isLoading}
+          >
+            Create account
+          </Button>
+        </form>
+
+        <p className="text-center text-[13px] text-text-3">
+          Already have an account?{" "}
+          <button
+            type="button"
+            onClick={onSwitchToSignIn}
+            className="font-medium text-accent hover:underline cursor-pointer"
+          >
+            Sign in
+          </button>
+        </p>
+      </div>
+    </AuthLayout>
+  );
 }

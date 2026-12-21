@@ -1,5 +1,4 @@
 // src/hooks/useProblems.js
-
 import { useState, useEffect, useCallback } from "react";
 import { db } from "../firebase";
 import {
@@ -21,14 +20,18 @@ import {
 } from "firebase/firestore";
 
 /**
- * A professional, robust hook to manage revision problems with real-time updates.
- * @param {object} user - The authenticated user object.
- * @returns {object} - { problems, isLoading, error, ... }
+ * Manages revision problems in Firestore with real-time updates,
+ * undoable solves, snooze, soft delete, edit, bulk import, and working refetch.
  */
 export function useProblems(user) {
   const [problems, setProblems] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  const refetch = useCallback(() => {
+    setRetryTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
     if (!user) {
@@ -38,7 +41,8 @@ export function useProblems(user) {
     }
 
     setIsLoading(true);
-    // Fetch problems ordered by when they were created
+    setError(null);
+
     const q = query(
       collection(db, "problems"),
       where("uid", "==", user.uid),
@@ -48,67 +52,110 @@ export function useProblems(user) {
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        const fetchedProblems = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-        setProblems(fetchedProblems);
+        const fetched = snapshot.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((p) => !p.deletedAt);
+        setProblems(fetched);
         setIsLoading(false);
         setError(null);
       },
       (err) => {
-        console.error("Error fetching problems in real-time: ", err);
-        setError("Failed to load revision problems.");
+        console.error("Error fetching problems in real-time:", err);
+        setError("We couldn't reach your problem library. Check your connection and try again.");
         setIsLoading(false);
       },
     );
 
     return () => unsubscribe();
-  }, [user]);
+  }, [user, retryTick]);
 
   const markAsSolved = useCallback(async (problemId, currentSolveCount = 0) => {
     try {
       const problemRef = doc(db, "problems", problemId);
       const now = Timestamp.fromDate(new Date());
-      
-      // Get current problem data to access existing solveDates
-      const problemDoc = await getDoc(problemRef);
-      const currentData = problemDoc.data();
-      const solveDates = currentData.solveDates || [];
-      
-      // Ensure the array has enough elements
-      while (solveDates.length <= currentSolveCount) {
+
+      const snap = await getDoc(problemRef);
+      const prev = snap.exists() ? snap.data() : {};
+      const prevCount = prev.solveCount ?? currentSolveCount;
+      const prevDate = prev.date ?? null;
+      const prevSolveDates = Array.isArray(prev.solveDates) ? [...prev.solveDates] : [];
+      const prevSnooze = prev.snoozedUntil ?? null;
+
+      const solveDates = [...prevSolveDates];
+      while (solveDates.length <= prevCount) {
         solveDates.push(null);
       }
-      
-      // Store the date at the correct index corresponding to the solve count
-      solveDates[currentSolveCount] = now;
-      
+      solveDates[prevCount] = now;
+
       await updateDoc(problemRef, {
         solveCount: increment(1),
-        date: now, // Reset the revision date
-        solveDates: solveDates,
+        date: now,
+        solveDates,
+        snoozedUntil: null,
+      });
+
+      return {
+        success: true,
+        previousState: {
+          solveCount: prevCount,
+          date: prevDate,
+          solveDates: prevSolveDates,
+          snoozedUntil: prevSnooze,
+        },
+      };
+    } catch (err) {
+      console.error("Error marking problem as solved:", err);
+      return { success: false, error: "Couldn't mark this problem as solved." };
+    }
+  }, []);
+
+  const undoSolve = useCallback(async (problemId, previousState) => {
+    if (!problemId || !previousState) return { success: false };
+    try {
+      const problemRef = doc(db, "problems", problemId);
+      await updateDoc(problemRef, {
+        solveCount: previousState.solveCount,
+        date: previousState.date,
+        solveDates: previousState.solveDates,
+        snoozedUntil: previousState.snoozedUntil ?? null,
       });
       return { success: true };
     } catch (err) {
-      console.error("Error marking problem as solved:", err);
-      return { success: false, error: "Failed to update the problem." };
+      console.error("Error undoing solve:", err);
+      return { success: false, error: "Couldn't undo that solve." };
+    }
+  }, []);
+
+  const snoozeProblem = useCallback(async (problemId, days = 1) => {
+    try {
+      const target = new Date();
+      target.setHours(0, 0, 0, 0);
+      target.setDate(target.getDate() + days);
+      await updateDoc(doc(db, "problems", problemId), {
+        snoozedUntil: Timestamp.fromDate(target),
+      });
+      return { success: true };
+    } catch (err) {
+      console.error("Error snoozing problem:", err);
+      return { success: false, error: "Couldn't snooze this problem." };
     }
   }, []);
 
   const addProblem = useCallback(
     async (problemData) => {
-      if (!problemData || !user)
+      if (!problemData || !user) {
         return { success: false, error: "Invalid input." };
+      }
 
       const problemText =
         typeof problemData === "string"
           ? problemData.trim()
-          : problemData.problem.trim();
+          : (problemData.problem || "").trim();
+      if (!problemText) return { success: false, error: "Problem name is required." };
+
       const problemCanonical = problemText.toLowerCase();
 
       try {
-        // Check if a problem with the same case-insensitive name already exists
         const q = query(
           collection(db, "problems"),
           where("uid", "==", user.uid),
@@ -117,58 +164,104 @@ export function useProblems(user) {
         );
 
         const querySnapshot = await getDocs(q);
+        const existingDoc = querySnapshot.docs.find((d) => !d.data().deletedAt);
 
-        if (!querySnapshot.empty) {
-          // If it exists, just mark it as solved (which increments the count)
-          const existingProblemDoc = querySnapshot.docs[0];
-          const existingData = existingProblemDoc.data();
-          await markAsSolved(existingProblemDoc.id, existingData.solveCount || 0);
-          return { success: true, updated: true };
-        } else {
-          // If it's a completely new problem, add it with a solveCount of 0
-          const newProblem = {
-            uid: user.uid,
-            problem: problemText,
-            problemCanonical: problemCanonical,
-            difficulty: problemData.difficulty || null,
-            platform: problemData.platform || null,
-            tags: problemData.tags || [],
-            notes: problemData.notes || "",
-            date: Timestamp.fromDate(new Date()),
-            createdAt: Timestamp.fromDate(new Date()),
-            solveCount: 0,
-            isRevision: false,
-            originalProblemId: null,
+        if (existingDoc) {
+          const existingData = existingDoc.data();
+          const res = await markAsSolved(existingDoc.id, existingData.solveCount || 0);
+          return {
+            success: res.success,
+            updated: true,
+            id: existingDoc.id,
+            previousState: res.previousState,
+            error: res.error,
           };
-          await addDoc(collection(db, "problems"), newProblem);
-          return { success: true, updated: false };
         }
+
+        const createdDate = problemData.createdAt instanceof Date
+          ? problemData.createdAt
+          : new Date();
+        const createdTs = Timestamp.fromDate(createdDate);
+
+        const newProblem = {
+          uid: user.uid,
+          problem: problemText,
+          problemCanonical,
+          difficulty: problemData.difficulty || null,
+          platform: problemData.platform || null,
+          tags: Array.isArray(problemData.tags) ? problemData.tags : [],
+          notes: problemData.notes || "",
+          date: createdTs,
+          createdAt: createdTs,
+          solveCount: 0,
+          solveDates: [],
+          snoozedUntil: null,
+          deletedAt: null,
+          isRevision: false,
+          originalProblemId: null,
+        };
+        const ref = await addDoc(collection(db, "problems"), newProblem);
+        return { success: true, updated: false, id: ref.id };
       } catch (err) {
         console.error("Error adding or updating problem:", err);
-        return { success: false, error: "Failed to process the problem." };
+        return { success: false, error: "Couldn't save this problem. Please try again." };
       }
     },
     [user, markAsSolved],
   );
 
-  const deleteProblem = useCallback(async (problemId) => {
+  const updateProblem = useCallback(async (problemId, patch) => {
     try {
-      await deleteDoc(doc(db, "problems", problemId));
+      const payload = { ...patch };
+      if (typeof payload.problem === "string") {
+        payload.problem = payload.problem.trim();
+        payload.problemCanonical = payload.problem.toLowerCase();
+      }
+      await updateDoc(doc(db, "problems", problemId), payload);
       return { success: true };
     } catch (err) {
-      console.error("Error deleting problem:", err);
-      return { success: false, error: "Failed to delete the problem." };
+      console.error("Error updating problem:", err);
+      return { success: false, error: "Couldn't update problem." };
+    }
+  }, []);
+
+  const deleteProblem = useCallback(async (problemId) => {
+    try {
+      await updateDoc(doc(db, "problems", problemId), {
+        deletedAt: Timestamp.fromDate(new Date()),
+      });
+      return { success: true };
+    } catch (err) {
+      // Fallback hard delete if field update fails
+      try {
+        await deleteDoc(doc(db, "problems", problemId));
+        return { success: true };
+      } catch (err2) {
+        console.error("Error deleting problem:", err2);
+        return { success: false, error: "Couldn't delete problem." };
+      }
+    }
+  }, []);
+
+  const restoreProblem = useCallback(async (problemId) => {
+    try {
+      await updateDoc(doc(db, "problems", problemId), {
+        deletedAt: null,
+      });
+      return { success: true };
+    } catch (err) {
+      console.error("Error restoring problem:", err);
+      return { success: false, error: "Couldn't restore problem." };
     }
   }, []);
 
   const updateNotes = useCallback(async (problemId, notes) => {
     try {
-      const problemRef = doc(db, "problems", problemId);
-      await updateDoc(problemRef, { notes });
+      await updateDoc(doc(db, "problems", problemId), { notes });
       return { success: true };
     } catch (err) {
       console.error("Error updating notes:", err);
-      return { success: false, error: "Failed to update notes." };
+      return { success: false, error: "Couldn't save notes." };
     }
   }, []);
 
@@ -182,12 +275,10 @@ export function useProblems(user) {
         const batch = writeBatch(db);
         const now = Timestamp.fromDate(new Date());
 
-        // Map existing canonical names from currently loaded problems to check duplicates
         const existingMap = new Map();
         problems.forEach((p) => {
-          if (p.problemCanonical) {
-            existingMap.set(p.problemCanonical.toLowerCase(), p);
-          }
+          const canon = (p.problemCanonical || p.problem || "").toLowerCase().trim();
+          if (canon) existingMap.set(canon, p);
         });
 
         let addedCount = 0;
@@ -200,20 +291,18 @@ export function useProblems(user) {
           const problemCanonical = problemText.toLowerCase();
 
           if (existingMap.has(problemCanonical)) {
-            // Update existing problem
             const existing = existingMap.get(problemCanonical);
             const docRef = doc(db, "problems", existing.id);
             const solveDates = [...(existing.solveDates || [])];
             const currentCount = existing.solveCount || 0;
-            while (solveDates.length <= currentCount) {
-              solveDates.push(null);
-            }
+            while (solveDates.length <= currentCount) solveDates.push(null);
             solveDates[currentCount] = now;
 
             const updatePayload = {
               solveCount: increment(1),
               date: now,
-              solveDates: solveDates,
+              solveDates,
+              snoozedUntil: null,
             };
             if (item.difficulty) updatePayload.difficulty = item.difficulty;
             if (item.platform) updatePayload.platform = item.platform;
@@ -223,12 +312,11 @@ export function useProblems(user) {
             batch.update(docRef, updatePayload);
             updatedCount++;
           } else {
-            // Create new problem
             const newDocRef = doc(collection(db, "problems"));
             const newProblem = {
               uid: user.uid,
               problem: problemText,
-              problemCanonical: problemCanonical,
+              problemCanonical,
               difficulty: item.difficulty || "medium",
               platform: item.platform || "LeetCode",
               tags: item.tags || [],
@@ -236,16 +324,15 @@ export function useProblems(user) {
               date: now,
               createdAt: now,
               solveCount: 0,
+              solveDates: [],
+              snoozedUntil: null,
+              deletedAt: null,
               isRevision: false,
               originalProblemId: null,
             };
             batch.set(newDocRef, newProblem);
             addedCount++;
-            // Prevent duplicates within the same batch
-            existingMap.set(problemCanonical, {
-              id: newDocRef.id,
-              ...newProblem,
-            });
+            existingMap.set(problemCanonical, { id: newDocRef.id, ...newProblem });
           }
         }
 
@@ -256,28 +343,54 @@ export function useProblems(user) {
         return { success: false, error: err.message || "Bulk import failed." };
       }
     },
-    [user, problems]
+    [user, problems],
   );
+
+  const bulkUpdateProblems = useCallback(async (ids, patch) => {
+    if (!ids?.length) return { success: false };
+    try {
+      const batch = writeBatch(db);
+      ids.forEach((id) => {
+        batch.update(doc(db, "problems", id), patch);
+      });
+      await batch.commit();
+      return { success: true };
+    } catch (err) {
+      console.error("Error bulk updating problems:", err);
+      return { success: false, error: "Couldn't update selected problems." };
+    }
+  }, []);
+
+  const bulkDeleteProblems = useCallback(async (ids) => {
+    if (!ids?.length) return { success: false };
+    try {
+      const batch = writeBatch(db);
+      const ts = Timestamp.fromDate(new Date());
+      ids.forEach((id) => {
+        batch.update(doc(db, "problems", id), { deletedAt: ts });
+      });
+      await batch.commit();
+      return { success: true };
+    } catch (err) {
+      console.error("Error bulk deleting problems:", err);
+      return { success: false, error: "Couldn't delete selected problems." };
+    }
+  }, []);
 
   const clearAllProblems = useCallback(async () => {
     if (!user) return { success: false, error: "Not authenticated" };
     try {
       const q = query(collection(db, "problems"), where("uid", "==", user.uid));
       const querySnapshot = await getDocs(q);
-      
-      if (querySnapshot.empty) {
-        return { success: true };
-      }
+      if (querySnapshot.empty) return { success: true };
 
       const batch = writeBatch(db);
-      querySnapshot.docs.forEach((docSnap) => {
-        batch.delete(docSnap.ref);
-      });
+      querySnapshot.docs.forEach((docSnap) => batch.delete(docSnap.ref));
       await batch.commit();
       return { success: true };
     } catch (err) {
       console.error("Error clearing problems:", err);
-      return { success: false, error: err.message || err.toString() };
+      return { success: false, error: err.message || String(err) };
     }
   }, [user]);
 
@@ -287,10 +400,16 @@ export function useProblems(user) {
     error,
     addProblem,
     addProblemsInBulk,
+    updateProblem,
     deleteProblem,
+    restoreProblem,
     markAsSolved,
+    undoSolve,
+    snoozeProblem,
     updateNotes,
+    bulkUpdateProblems,
+    bulkDeleteProblems,
     clearAllProblems,
-    refetch: null,
+    refetch,
   };
 }

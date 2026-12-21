@@ -1,9 +1,10 @@
+// src/App.jsx
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { subscribeAuth } from "./components/Auth.jsx";
-import { ToastProvider, useToast } from "./components/Toast.jsx";
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db } from './firebase';
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { db } from "./firebase";
+import { ToastProvider, useToast } from "./ui/Toast.jsx";
+import { useAuth } from "./hooks/useAuth.js";
 
 import SignIn from "./components/Signin.jsx";
 import SignUp from "./components/Signup.jsx";
@@ -12,37 +13,34 @@ import Loader from "./components/Loader.jsx";
 import LandingPage from "./components/LandingPage.jsx";
 
 function AppContent() {
-  const [user, setUser] = useState(null);
+  const { user, isLoading } = useAuth();
   const [authMode, setAuthMode] = useState("landing");
-  const [isLoading, setIsLoading] = useState(true);
   const { addToast } = useToast();
 
   useEffect(() => {
-    const unsubscribe = subscribeAuth(async (currentUser) => {
-      setUser(currentUser);
-      setIsLoading(false);
-      
-      if (currentUser) {
-        // Create user document in Firestore if it doesn't exist
-        const userDocRef = doc(db, 'users', currentUser.uid);
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const userDocRef = doc(db, "users", user.uid);
         const userDoc = await getDoc(userDocRef);
-
-        if (!userDoc.exists()) {
+        if (!userDoc.exists() && !cancelled) {
           await setDoc(userDocRef, { createdAt: new Date() });
         }
-        addToast(`Welcome back, ${currentUser.displayName || currentUser.email || 'User'}!`, 'success');
+      } catch (err) {
+        console.error("Failed to initialize user doc:", err);
       }
-    });
-    return () => unsubscribe();
-  }, [addToast]);
+      if (!cancelled) {
+        addToast(`Welcome back, ${user.displayName || user.email || "friend"}.`, "success");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, addToast]);
 
-  if (isLoading) {
-    return <Loader />;
-  }
-
-  if (user) {
-    return <RevisionApp user={user} />;
-  }
+  if (isLoading) return <Loader />;
+  if (user) return <RevisionApp user={user} />;
 
   return (
     <AnimatePresence mode="wait">
@@ -54,20 +52,20 @@ function AppContent() {
         transition={{ duration: 0.15 }}
       >
         {authMode === "landing" && (
-          <LandingPage 
-            onSignIn={() => setAuthMode("signin")} 
-            onSignUp={() => setAuthMode("signup")} 
+          <LandingPage
+            onSignIn={() => setAuthMode("signin")}
+            onSignUp={() => setAuthMode("signup")}
           />
         )}
         {authMode === "signin" && (
-          <SignIn 
-            onSwitchToSignUp={() => setAuthMode("signup")} 
+          <SignIn
+            onSwitchToSignUp={() => setAuthMode("signup")}
             onBackToLanding={() => setAuthMode("landing")}
           />
         )}
         {authMode === "signup" && (
-          <SignUp 
-            onSwitchToSignIn={() => setAuthMode("signin")} 
+          <SignUp
+            onSwitchToSignIn={() => setAuthMode("signin")}
             onBackToLanding={() => setAuthMode("landing")}
           />
         )}
@@ -76,11 +74,10 @@ function AppContent() {
   );
 }
 
-
 export default function App() {
   return (
     <ToastProvider>
       <AppContent />
     </ToastProvider>
-  )
+  );
 }

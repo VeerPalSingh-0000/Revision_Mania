@@ -7,10 +7,7 @@ import { COMMON_TAGS, PLATFORM_OPTIONS } from "../Revision/constants.js";
  * Get the current Gemini API key either from environment or localStorage
  */
 export function getGeminiApiKey() {
-  const envKey =
-    import.meta.env.VITE_GEMINI_API_KEY ||
-    import.meta.env["VITE_GEMINI_API_KEY "] ||
-    "";
+  const envKey = import.meta.env.VITE_GEMINI_API_KEY || "";
   if (envKey && envKey.trim() && envKey !== "YOUR_GEMINI_API_KEY") {
     return envKey.trim();
   }

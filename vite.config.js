@@ -3,36 +3,34 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-// https://vite.dev/config/
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["favicon.ico", "apple-touch-icon.png"],
+      includeAssets: ["icons/favicon.svg", "Logo.png"],
       manifest: {
-        name: "Abhyas — Revision Planner",
+        name: "Abhyas — Revision planner for coding problems",
         short_name: "Abhyas",
-        description:
-          "Smart spaced-repetition revision tracker for coding problems",
-        theme_color: "#0f172a",
-        background_color: "#0f172a",
+        description: "Practice once. Remember always. Smart spaced-repetition revision planner for coding problems.",
+        theme_color: "#0B0C10",
+        background_color: "#0B0C10",
         display: "standalone",
         start_url: "/",
         icons: [
           {
-            src: "favicon_io (2)/android-chrome-192x192.png",
+            src: "icons/favicon.svg",
+            sizes: "any",
+            type: "image/svg+xml",
+          },
+          {
+            src: "Logo.png",
             sizes: "192x192",
             type: "image/png",
           },
           {
-            src: "favicon_io (2)/android-chrome-512x512.png",
-            sizes: "512x512",
-            type: "image/png",
-          },
-          {
-            src: "favicon_io (2)/android-chrome-512x512.png",
+            src: "Logo.png",
             sizes: "512x512",
             type: "image/png",
             purpose: "any maskable",
@@ -41,26 +39,6 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "google-fonts-cache",
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "gstatic-fonts-cache",
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-        ],
       },
     }),
   ],
